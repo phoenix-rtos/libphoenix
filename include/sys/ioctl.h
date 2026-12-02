@@ -45,7 +45,8 @@ extern "C" {
 #define TIOCGPTN   _IOR('T', 0x30, unsigned int)
 #define TIOCSPTLCK _IOW('T', 0x31, int)
 
-
+#define FIFREEZE _IO('X', 119)
+#define FITHAW   _IO('X', 120)
 #define FIONREAD _IOR('f', 127, int)
 #define FIONBIO  _IOW('f', 126, unsigned long)
 
