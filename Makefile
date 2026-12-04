@@ -93,6 +93,26 @@ FORCE:
 
 all: $(LIB_TARGETS)
 
+# SBOM metadata fragment
+NAME := libphoenix
+SBOM_TYPE := static-lib
+SBOM_ARTIFACTS := $(PREFIX_A)libphoenix.a
+SBOM_MAKEFILE_PATH := $(CURDIR)/Makefile
+LICENSE := BSD-3-Clause AND BSD-2-Clause AND Spencer-94 AND BSD-4-Clause-UC AND LGPL-2.1-or-later
+LOCAL_SBOM := sbom.json
+ifeq ($(LIBM_USE_LIBMCS),y)
+  LICENSE += AND SunPro AND MIT AND LicenseRef-RedHat-newlib AND LicenseRef-Public-Domain
+  LOCAL_SBOM += libm/sbom-libmcs.json
+else
+  LOCAL_SBOM += libm/sbom-libmcs-headers.json
+endif
+ifeq ($(TARGET_SUFF),aarch64)
+  LICENSE += AND MIT
+  LOCAL_SBOM += arch/aarch64/sbom.json
+endif
+include $(MAKES_PATH)/generate-sbom.mk
+all: $(SBOM_FRAG)
+
 $(OBJS): $(LIBM_FEATURE_CONFIG)
 
 # incremental build fix

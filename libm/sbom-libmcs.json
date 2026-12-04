@@ -1,0 +1,43 @@
+{
+	"bomFormat": "CycloneDX",
+	"specVersion": "1.6",
+	"version": 1,
+	"metadata": {
+		"component": {
+			"type": "library",
+			"name": "libphoenix",
+			"description": "Phoenix-RTOS standard C library (libm built from LibmCS)"
+		}
+	},
+	"components": [
+		{
+			"type": "library",
+			"bom-ref": "libmcs",
+			"name": "libmcs",
+			"version": "1.3.1",
+			"description": "Mathematical library for critical systems",
+			"supplier": {
+				"name": "GTD GmbH",
+				"url": [
+					"https://gitlab.com/gtd-gmbh/libmcs"
+				]
+			},
+			"licenses": [
+				{
+					"expression": "BSD-3-Clause AND BSD-2-Clause AND SunPro AND MIT AND LicenseRef-RedHat-newlib AND LicenseRef-Public-Domain"
+				}
+			],
+			"purl": "pkg:github/phoenix-rtos/libmcs@611f76e8ff620a4da04242af6e875c42ea3657c4",
+			"properties": [
+				{
+					"name": "source",
+					"value": "libm/libmcs submodule (common, mathd, mathf, complexd, complexf) and libm/include"
+				},
+				{
+					"name": "note",
+					"value": "Phoenix fork, 2 commits past 1.3.1. No CPE in NVD."
+				}
+			]
+		}
+	]
+}

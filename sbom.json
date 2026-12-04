@@ -1,0 +1,91 @@
+{
+	"bomFormat": "CycloneDX",
+	"specVersion": "1.6",
+	"version": 1,
+	"metadata": {
+		"component": {
+			"type": "library",
+			"name": "libphoenix",
+			"description": "Phoenix-RTOS standard C library"
+		}
+	},
+	"components": [
+		{
+			"type": "library",
+			"bom-ref": "newlib",
+			"name": "newlib",
+			"version": "3.0.0",
+			"description": "POSIX regex, glob and fnmatch",
+			"supplier": {
+				"name": "newlib project",
+				"url": [
+					"https://sourceware.org/newlib"
+				]
+			},
+			"licenses": [
+				{
+					"expression": "Spencer-94 AND BSD-4-Clause-UC AND BSD-3-Clause AND BSD-2-Clause"
+				}
+			],
+			"properties": [
+				{
+					"name": "source",
+					"value": "regex/ (libc/posix), include/regex.h, include/glob.h"
+				},
+				{
+					"name": "note",
+					"value": "Code identical in newlib 2017 snapshots to 4.0.0. UC rescinded the BSD advertising clause in 1999. CPE omitted: matches unrelated newlib advisories."
+				}
+			]
+		},
+		{
+			"type": "library",
+			"bom-ref": "bsd-queue",
+			"name": "bsd-queue",
+			"description": "List and queue macros",
+			"supplier": {
+				"name": "University of California, Berkeley"
+			},
+			"licenses": [
+				{
+					"license": {
+						"id": "BSD-3-Clause"
+					}
+				}
+			],
+			"properties": [
+				{
+					"name": "source",
+					"value": "include/sys/queue.h (4.4BSD queue.h 8.5)"
+				}
+			]
+		},
+		{
+			"type": "library",
+			"bom-ref": "glibc",
+			"name": "glibc",
+			"description": "ICMP protocol header",
+			"supplier": {
+				"name": "GNU C Library (Free Software Foundation)",
+				"url": [
+					"https://www.gnu.org/software/libc"
+				]
+			},
+			"licenses": [
+				{
+					"expression": "LGPL-2.1-or-later AND BSD-3-Clause"
+				}
+			],
+			"properties": [
+				{
+					"name": "source",
+					"value": "include/netinet/ip_icmp.h"
+				},
+				{
+					"name": "note",
+					"value": "Header only, glibc 2.1 era. CPE omitted: matches unrelated glibc advisories."
+				}
+			]
+		}
+	]
+}
