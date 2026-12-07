@@ -15,6 +15,7 @@
 
 #include <sys/threads.h>
 #include <errno.h>
+#include <arch.h>
 
 
 __EXPORT_INLINE int beginthread(void (*start)(void *), int priority, void *stack, unsigned int stacksz, void *arg);
@@ -23,6 +24,48 @@ __EXPORT_INLINE int threadinfo(int tid, unsigned int flags, threadinfo_t *info);
 __EXPORT_INLINE int threadcount(void);
 __EXPORT_INLINE int mutexCreateWithAttr(handle_t *h, const struct lockAttr *attr);
 __EXPORT_INLINE int condCreateWithAttr(handle_t *h, const struct condAttr *attr);
+
+
+extern int sys_gettid(void);
+
+
+#ifdef __LIBPHOENIX_ARCH_TLS_SUPPORTED
+
+/*
+ * WARN: vfork child shares this block with its parent, so callers of vfork()
+ * must reset the cache in both branches.
+ */
+static __thread int gettid_cache = -1;
+
+
+int gettid(void)
+{
+	if (gettid_cache < 0) {
+		gettid_cache = sys_gettid();
+	}
+
+	return gettid_cache;
+}
+
+
+void _gettid_reset(void)
+{
+	gettid_cache = -1;
+}
+
+#else
+
+int gettid(void)
+{
+	return sys_gettid();
+}
+
+
+void _gettid_reset(void)
+{
+}
+
+#endif
 
 
 int mutexCreate(handle_t *h)

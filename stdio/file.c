@@ -1442,6 +1442,7 @@ FILE *popen(const char *command, const char *mode)
 	}
 
 	pid = vfork();
+	_gettid_reset();
 	if (pid < 0) {
 		/* errno set by vfork */
 		__popenCleanup(pf, fd);

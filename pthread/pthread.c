@@ -172,6 +172,8 @@ static void pthread_start_point(void *args)
 
 	_errno_new(&ctx->e);
 
+	(void)gettid();
+
 	void *retval = (void *)(ctx->start_routine(ctx->arg));
 
 	pthread_do_exit(ctx, retval, 0);

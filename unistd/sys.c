@@ -353,6 +353,7 @@ pid_t fork(void)
 	pid_t pid;
 	_pthread_atfork_prepare();
 	if (!(pid = sys_fork())) {
+		_gettid_reset();
 		release();
 		_pthread_atfork_child();
 	}

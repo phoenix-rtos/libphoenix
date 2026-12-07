@@ -54,6 +54,9 @@ void _errno_remove(struct __errno_t *e);
 int gettid(void);
 
 
+void _gettid_reset(void);
+
+
 int exec(const char *path, char *const argv[], char *const env[]);
 
 

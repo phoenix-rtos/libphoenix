@@ -30,11 +30,11 @@
 #define __STRNCPY
 #define __MEMMOVE
 
-/* FIXME provide libphoenix config to be able to
- * selectively disable/enable features on per
- * project basis.
- * Disabled for now as TLS consumes too much
- * memory to be advantageous on some targets. */
+/*
+ * FIXME: provide a per-project libphoenix config to enable TLS selectively.
+ * Disabled for now as TLS consumes too much memory to be advantageous on some
+ * targets. Revisit: without TLS, gettid() is not cached and costs a syscall.
+ */
 // #define __LIBPHOENIX_ARCH_TLS_SUPPORTED
 
 #endif
