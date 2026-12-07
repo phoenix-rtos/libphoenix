@@ -15,6 +15,8 @@
 #include <stdbool.h>
 #include <sys/threads.h>
 
+#include "../sys/sync.h"
+
 
 #define ATEXIT_MAX 32
 
@@ -73,7 +75,7 @@ static struct {
 /* Initialise exit lists before main */
 void _atexit_init(void)
 {
-	mutexCreate(&atexit_common.lock);
+	__mutexCreatePlain(&atexit_common.lock);
 }
 
 

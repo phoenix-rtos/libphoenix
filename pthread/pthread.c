@@ -28,16 +28,13 @@
 
 #include "../common/util.h"
 #include "../common/cpuclock.h"
+#include "../sys/sync.h"
 
 #define ALIGN(value, size) ((((value) + (size) - 1) / (size)) * (size))
 
 #define PTHREAD_ONCE_DONE          0
 #define PTHREAD_ONCE_IN_PROGRESS   2
 #define PTHREAD_COND_CLOCK_DEFAULT CLOCK_REALTIME
-
-#define RESOURCE_UNINITIALIZED 0
-#define RESOURCE_INITIALIZING  1
-#define RESOURCE_INITIALIZED   2
 
 typedef struct pthread_ctx {
 	handle_t id;
@@ -118,11 +115,6 @@ static const pthread_attr_t pthread_attr_default = {
 	.inheritsched = PTHREAD_EXPLICIT_SCHED,
 	.stacksize = ALIGN(PTHREAD_STACK_MIN, PAGE_SIZE),
 	.guardsize = 0
-};
-
-
-static const pthread_condattr_t pthread_condattr_default = {
-	.clock_id = PTHREAD_COND_CLOCK_DEFAULT,
 };
 
 
@@ -886,123 +878,42 @@ int pthread_setschedparam(pthread_t thread, int policy, const struct sched_param
 }
 
 
-static int pthread_initialize_acquire_release(
-		int *initialized_flag, void *__restrict__ resource, const void *__restrict__ attr, int(initCb(void *__restrict__ resource, const void *__restrict__ attr)))
-{
-	for (;;) {
-		int state = __atomic_load_n(initialized_flag, __ATOMIC_ACQUIRE);
-		if (state == RESOURCE_INITIALIZED) {
-			return EOK;
-		}
-
-		if (state == RESOURCE_UNINITIALIZED) {
-			int expected = RESOURCE_UNINITIALIZED;
-			if (__atomic_compare_exchange_n(initialized_flag, &expected, RESOURCE_INITIALIZING, false, __ATOMIC_ACQUIRE, __ATOMIC_ACQUIRE)) {
-				int err = initCb(resource, attr);
-				__atomic_store_n(initialized_flag, err == EOK ? RESOURCE_INITIALIZED : RESOURCE_UNINITIALIZED, __ATOMIC_RELEASE);
-				return err;
-			}
-		}
-
-		(void)sched_yield();
-	}
-}
-
-
-static int pthread_destroy_acquire_release(
-		int *initialized_flag, void *__restrict__ resource, int(initCb(void *__restrict__ resource)))
-{
-	for (;;) {
-		int state = __atomic_load_n(initialized_flag, __ATOMIC_ACQUIRE);
-		if (state == RESOURCE_UNINITIALIZED) {
-			return EOK;
-		}
-
-		if (state == RESOURCE_INITIALIZED) {
-			int expected = RESOURCE_INITIALIZED;
-			if (__atomic_compare_exchange_n(initialized_flag, &expected, RESOURCE_UNINITIALIZED, false, __ATOMIC_ACQUIRE, __ATOMIC_ACQUIRE)) {
-				return initCb(resource);
-			}
-		}
-
-		(void)sched_yield();
-	}
-}
-
-
-static int pthread_mutex_init_cb(void *__restrict__ resource, const void *__restrict__ attr)
-{
-	pthread_mutex_t *mutex = resource;
-	int err;
-
-	if (mutex == NULL) {
-		return EINVAL;
-	}
-
-	if (attr == NULL) {
-		/*
-		 * POSIX-DEVIATION: POSIX says that mutexes should have PTHREAD_PRIO_NONE by
-		 * default. Phoenix has PTHREAD_PRIO_INHERIT instead.
-		 */
-		err = mutexCreate(&mutex->mutexh);
-	}
-	else {
-		err = mutexCreateWithAttr(&mutex->mutexh, (const struct lockAttr *)attr);
-	}
-
-	return -err;
-}
-
-
 int pthread_mutex_getprioceiling(const pthread_mutex_t *__restrict mutex, int *__restrict prioceiling)
 {
-	if (prioceiling == NULL) {
+	if ((mutex == NULL) || (prioceiling == NULL) || (mutex->attr.protocol != PTHREAD_PRIO_PROTECT)) {
 		return EINVAL;
 	}
 
-	if (mutex == NULL || __atomic_load_n(&mutex->initialized, __ATOMIC_ACQUIRE) != RESOURCE_INITIALIZED) {
-		/*
-		 * Makes no sense to lazy initialize - mutexes are not PTHREAD_PRIO_PROTECT
-		 * by default, so this call would lead to EINVAL anyways.
-		 */
-		return EINVAL;
-	}
+	*prioceiling = __phxToPosixPrio(mutex->attr.prioceiling);
 
-	int prio;
-	int err = -mutexPrioCeiling(mutex->mutexh, PH_GET_PRIO, &prio);
-	if (err == EOK) {
-		*prioceiling = __phxToPosixPrio(prio);
-	}
-
-	return err;
-}
-
-
-static int pthread_mutex_lazy_init(pthread_mutex_t *__restrict mutex, const pthread_mutexattr_t *__restrict attr)
-{
-	return pthread_initialize_acquire_release(&mutex->initialized, mutex, attr, pthread_mutex_init_cb);
+	return EOK;
 }
 
 
 int pthread_mutex_setprioceiling(pthread_mutex_t *__restrict mutex, int prioceiling, int *__restrict old_ceiling)
 {
+	int err, locked;
+
 	/* POSIX-DEVIATION: SCHED_RR priorities used instead of SCHED_FIFO. See note in pthread_mutexattr_setprioceiling() */
-	if (old_ceiling == NULL || isBadPosixPrio(prioceiling)) {
+	if ((mutex == NULL) || (old_ceiling == NULL) || isBadPosixPrio(prioceiling) || (mutex->attr.protocol != PTHREAD_PRIO_PROTECT)) {
 		return EINVAL;
 	}
 
-	int err = pthread_mutex_lazy_init(mutex, NULL);
-	if (err != EOK) {
-		return err;
+	/* The caller may already hold it */
+	err = __mutexLock(mutex, 0, PH_CLOCK_MONOTONIC);
+	if ((err != EOK) && (err != -EOWNERDEAD) && (err != -EDEADLK)) {
+		return -err;
+	}
+	locked = (err != -EDEADLK) ? 1 : 0;
+
+	*old_ceiling = __phxToPosixPrio(mutex->attr.prioceiling);
+	mutex->attr.prioceiling = __posixToPhxPrio(prioceiling);
+
+	if (locked != 0) {
+		(void)__mutexUnlock(mutex);
 	}
 
-	int prio;
-	err = -mutexPrioCeiling(mutex->mutexh, __posixToPhxPrio(prioceiling), &prio);
-	if (err == EOK) {
-		*old_ceiling = __phxToPosixPrio(prio);
-	}
-
-	return err;
+	return EOK;
 }
 
 
@@ -1011,20 +922,18 @@ int pthread_mutex_init(pthread_mutex_t *__restrict mutex, const pthread_mutexatt
 	if (mutex == NULL) {
 		return EINVAL;
 	}
-	__atomic_store_n(&mutex->initialized, RESOURCE_UNINITIALIZED, __ATOMIC_RELAXED);
-	return pthread_mutex_lazy_init(mutex, attr);
+
+	/*
+	 * POSIX-DEVIATION: POSIX says that mutexes should have PTHREAD_PRIO_NONE by
+	 * default. Phoenix has PTHREAD_PRIO_INHERIT instead.
+	 */
+	return -__mutexInit(mutex, attr);
 }
 
 
 int pthread_mutex_lock(pthread_mutex_t *mutex)
 {
-	int err = pthread_mutex_lazy_init(mutex, NULL);
-
-	if (err == EOK) {
-		err = -mutexLock(mutex->mutexh);
-	}
-
-	return err;
+	return -__mutexLock(mutex, 0, PH_CLOCK_MONOTONIC);
 }
 
 
@@ -1056,12 +965,12 @@ static int pthread_mutex_clocklock_phx(pthread_mutex_t *__restrict mutex,
 
 	time_t abstime_us = __timespecToUs(abstime);
 
-	/* check timeout as mutexLockClockWait with timeout 0 will wait indefinitely */
+	/* check timeout as a lock with timeout 0 waits indefinitely */
 	if (abstime_us <= 0) {
 		return ETIMEDOUT;
 	}
 
-	err = -mutexLockClockWait(mutex->mutexh, abstime_us, clock);
+	err = -__mutexLock(mutex, abstime_us, clock);
 
 	if (err == ETIME) {
 		err = ETIMEDOUT;
@@ -1091,32 +1000,13 @@ int pthread_mutex_timedlock(pthread_mutex_t *__restrict mutex,
 
 int pthread_mutex_trylock(pthread_mutex_t *mutex)
 {
-	int err = pthread_mutex_lazy_init(mutex, NULL);
-
-	if (err == EOK) {
-		err = -mutexTry(mutex->mutexh);
-	}
-
-	return err;
+	return -__mutexTry(mutex);
 }
 
 
 int pthread_mutex_unlock(pthread_mutex_t *mutex)
 {
-	int err = pthread_mutex_lazy_init(mutex, NULL);
-
-	if (err == EOK) {
-		err = -mutexUnlock(mutex->mutexh);
-	}
-
-	return err;
-}
-
-
-static int pthread_mutex_destroy_cb(void *resource)
-{
-	pthread_mutex_t *mutex = resource;
-	return -resourceDestroy(mutex->mutexh);
+	return -__mutexUnlock(mutex);
 }
 
 
@@ -1125,7 +1015,8 @@ int pthread_mutex_destroy(pthread_mutex_t *mutex)
 	if (mutex == NULL) {
 		return EINVAL;
 	}
-	return pthread_destroy_acquire_release(&mutex->initialized, mutex, pthread_mutex_destroy_cb);
+
+	return -__mutexDestroy(mutex);
 }
 
 
@@ -1269,16 +1160,9 @@ int pthread_mutexattr_settype(pthread_mutexattr_t *attr, int type)
 
 int pthread_mutex_consistent(pthread_mutex_t *mutex)
 {
-	int err = pthread_mutex_lazy_init(mutex, NULL);
+	int err = -__mutexConsistent(mutex);
 
-	if (err == EOK) {
-		err = -mutexConsistent(mutex->mutexh);
-		if (err == EPERM) {
-			err = EINVAL;
-		}
-	}
-
-	return err;
+	return (err == EPERM) ? EINVAL : err;
 }
 
 
@@ -1455,99 +1339,58 @@ int pthread_condattr_getclock(const pthread_condattr_t *__restrict attr, clockid
 }
 
 
-static int pthread_condattr_to_condAttr(const pthread_condattr_t *pattr, struct condAttr *attr)
+/* Holds PH_CLOCK_* + 1, so that a zeroed cond uses the default clock */
+static int pthread_cond_clock(const pthread_cond_t *cond)
 {
-	int clock = pthread_clock_id_to_phx_clock(pattr->clock_id);
-	if (clock < 0) {
-		return -clock;
-	}
-	attr->type = PH_COND_NORMAL;
-	attr->clock = clock;
-	return EOK;
-}
-
-
-static int pthread_cond_init_cb(void *__restrict resource, const void *__restrict attr)
-{
-	pthread_cond_t *cond = resource;
-	struct condAttr cattr;
-	if (pthread_condattr_to_condAttr((const pthread_condattr_t *)attr, &cattr) != 0) {
-		return EINVAL;
-	}
-	return -condCreateWithAttr(&cond->condh, &cattr);
-}
-
-
-static int pthread_cond_lazy_init(pthread_cond_t *cond, const pthread_condattr_t *__restrict attr)
-{
-	if (attr == NULL) {
-		attr = &pthread_condattr_default;
-	}
-	return pthread_initialize_acquire_release(&cond->initialized, cond, attr, pthread_cond_init_cb);
+	return (cond->clock == 0) ? PH_CLOCK_REALTIME : (cond->clock - 1);
 }
 
 
 int pthread_cond_init(pthread_cond_t *__restrict cond, const pthread_condattr_t *__restrict attr)
 {
+	int clock = PH_CLOCK_REALTIME;
+
 	if (cond == NULL) {
 		return EINVAL;
 	}
-	__atomic_store_n(&cond->initialized, RESOURCE_UNINITIALIZED, __ATOMIC_RELAXED);
-	return pthread_cond_lazy_init(cond, attr);
-}
 
+	if (attr != NULL) {
+		clock = pthread_clock_id_to_phx_clock(attr->clock_id);
+		if (clock < 0) {
+			return EINVAL;
+		}
+	}
 
-static int pthread_cond_destroy_cb(void *resource)
-{
-	pthread_cond_t *cond = resource;
-	return -resourceDestroy(cond->condh);
+	cond->seq = 0;
+	cond->seen = 0;
+	cond->waiters = 0;
+	cond->clock = clock + 1;
+
+	return EOK;
 }
 
 
 int pthread_cond_destroy(pthread_cond_t *cond)
 {
-	if (cond == NULL) {
-		return EINVAL;
-	}
-	return pthread_destroy_acquire_release(&cond->initialized, cond, pthread_cond_destroy_cb);
+	return (cond == NULL) ? EINVAL : EOK;
 }
 
 
 int pthread_cond_signal(pthread_cond_t *cond)
 {
-	int err = pthread_cond_lazy_init(cond, NULL);
-
-	if (err == 0) {
-		err = condSignal(cond->condh);
-	}
-	return -err;
+	return -__condSignal(cond);
 }
 
 
 int pthread_cond_broadcast(pthread_cond_t *cond)
 {
-	int err = pthread_cond_lazy_init(cond, NULL);
-
-	if (err == 0) {
-		err = condBroadcast(cond->condh);
-	}
-	return -err;
+	return -__condBroadcast(cond);
 }
 
 
 int pthread_cond_wait(pthread_cond_t *__restrict cond, pthread_mutex_t *__restrict mutex)
 {
-	int err = pthread_cond_lazy_init(cond, NULL);
-
-	if (err == EOK) {
-		err = pthread_mutex_lazy_init(mutex, NULL);
-	}
-
-	if (err == EOK) {
-		err = -condWait(cond->condh, mutex->mutexh, 0);
-	}
-
-	return err;
+	return -__condWait(cond, mutex, 0, PH_CLOCK_MONOTONIC);
 }
 
 
@@ -1559,20 +1402,12 @@ static int pthread_cond_clockwait_phx(pthread_cond_t *__restrict cond, pthread_m
 
 	time_t abstime_us = __timespecToUs(abstime);
 
-	/* check timeout as condClockWait with timeout 0 will wait indefinitely */
+	/* check timeout as a wait with timeout 0 waits indefinitely */
 	if (abstime_us <= 0) {
 		return ETIMEDOUT;
 	}
 
-	int err = pthread_cond_lazy_init(cond, NULL);
-
-	if (err == EOK) {
-		err = pthread_mutex_lazy_init(mutex, NULL);
-	}
-
-	if (err == EOK) {
-		err = -condClockWait(cond->condh, mutex->mutexh, abstime_us, clock);
-	}
+	int err = -__condWait(cond, mutex, abstime_us, (clock == -1) ? pthread_cond_clock(cond) : clock);
 
 	if (err == ETIME) {
 		err = ETIMEDOUT;
@@ -1887,54 +1722,16 @@ void __pthread_cleanup_pop(struct __pthread_cleanup *cb, int execute)
 }
 
 
-static int pthread_rwlock_init_cb(void *__restrict__ resource, const void *__restrict__ attr)
-{
-	pthread_rwlock_t *__restrict__ rwlock = resource;
-	(void)attr;
-
-	int err = mutexCreate(&rwlock->lock);
-	if (err < 0) {
-		return -err;
-	}
-
-	struct condAttr cattr = { .clock = PH_CLOCK_REALTIME };
-
-	err = condCreateWithAttr(&rwlock->readCond, &cattr);
-	if (err < 0) {
-		resourceDestroy(rwlock->lock);
-		return -err;
-	}
-
-	err = condCreateWithAttr(&rwlock->writeCond, &cattr);
-	if (err < 0) {
-		resourceDestroy(rwlock->readCond);
-		resourceDestroy(rwlock->lock);
-		return -err;
-	}
-
-	rwlock->readActive = 0;
-	rwlock->writeActive = 0;
-	rwlock->writeWaiting = 0;
-
-	return EOK;
-}
-
-
-static int pthread_rwlock_lazy_init(pthread_rwlock_t *__restrict__ rwlock, const pthread_rwlockattr_t *__restrict__ attr)
-{
-	return pthread_initialize_acquire_release(&rwlock->initialized, rwlock, attr, pthread_rwlock_init_cb);
-}
-
-
 static int pthread_rwlock_rdlock_ex(pthread_rwlock_t *rwlock, int block, time_t timeout, int clock)
 {
-	int err = pthread_rwlock_lazy_init(rwlock, NULL);
-	if (err != EOK) {
-		return err;
+	int err = EOK;
+
+	if (clock == -1) {
+		clock = PH_CLOCK_REALTIME;
 	}
 
 	/* TODO: can rwlocks be robust? */
-	mutexLock(rwlock->lock);
+	(void)__mutexLock(&rwlock->lock, 0, PH_CLOCK_MONOTONIC);
 
 	/* avoid starving the waiting writers by letting them through */
 	while (rwlock->writeActive > 0 || rwlock->writeWaiting > 0) {
@@ -1943,7 +1740,7 @@ static int pthread_rwlock_rdlock_ex(pthread_rwlock_t *rwlock, int block, time_t 
 			break;
 		}
 
-		err = condClockWait(rwlock->readCond, rwlock->lock, timeout, clock);
+		err = __condWait(&rwlock->readCond, &rwlock->lock, timeout, clock);
 
 		if (err == -ETIME) {
 			err = ETIMEDOUT;
@@ -1959,7 +1756,7 @@ static int pthread_rwlock_rdlock_ex(pthread_rwlock_t *rwlock, int block, time_t 
 		rwlock->readActive++;
 	}
 
-	mutexUnlock(rwlock->lock);
+	(void)__mutexUnlock(&rwlock->lock);
 
 	return err;
 }
@@ -1967,12 +1764,13 @@ static int pthread_rwlock_rdlock_ex(pthread_rwlock_t *rwlock, int block, time_t 
 
 static int pthread_rwlock_wrlock_ex(pthread_rwlock_t *rwlock, int block, time_t timeout, int clock)
 {
-	int err = pthread_rwlock_lazy_init(rwlock, NULL);
-	if (err != EOK) {
-		return err;
+	int err = EOK;
+
+	if (clock == -1) {
+		clock = PH_CLOCK_REALTIME;
 	}
 
-	mutexLock(rwlock->lock);
+	(void)__mutexLock(&rwlock->lock, 0, PH_CLOCK_MONOTONIC);
 
 	if (block != 0) {
 		rwlock->writeWaiting++;
@@ -1984,7 +1782,7 @@ static int pthread_rwlock_wrlock_ex(pthread_rwlock_t *rwlock, int block, time_t 
 			break;
 		}
 
-		err = condClockWait(rwlock->writeCond, rwlock->lock, timeout, clock);
+		err = __condWait(&rwlock->writeCond, &rwlock->lock, timeout, clock);
 
 		if (err == -ETIME) {
 			err = ETIMEDOUT;
@@ -2004,10 +1802,10 @@ static int pthread_rwlock_wrlock_ex(pthread_rwlock_t *rwlock, int block, time_t 
 		rwlock->writeActive++;
 	}
 	else if (block != 0 && rwlock->writeWaiting == 0 && rwlock->writeActive == 0) {
-		condBroadcast(rwlock->readCond);
+		(void)__condBroadcast(&rwlock->readCond);
 	}
 
-	mutexUnlock(rwlock->lock);
+	(void)__mutexUnlock(&rwlock->lock);
 
 	return err;
 }
@@ -2039,12 +1837,9 @@ int pthread_rwlock_wrlock(pthread_rwlock_t *rwlock)
 
 int pthread_rwlock_unlock(pthread_rwlock_t *rwlock)
 {
-	int err = pthread_rwlock_lazy_init(rwlock, NULL);
-	if (err != EOK) {
-		return err;
-	}
+	int err = EOK;
 
-	mutexLock(rwlock->lock);
+	(void)__mutexLock(&rwlock->lock, 0, PH_CLOCK_MONOTONIC);
 
 	if (rwlock->writeActive > 0) {
 		/* caller is a writer, as there can be at most one */
@@ -2052,17 +1847,17 @@ int pthread_rwlock_unlock(pthread_rwlock_t *rwlock)
 
 		/* avoid starving the writers by waking waiting writers first */
 		if (rwlock->writeWaiting > 0) {
-			condSignal(rwlock->writeCond);
+			(void)__condSignal(&rwlock->writeCond);
 		}
 		else {
-			condBroadcast(rwlock->readCond);
+			(void)__condBroadcast(&rwlock->readCond);
 		}
 	}
 	else if (rwlock->readActive > 0) {
 		rwlock->readActive--;
 
 		if (rwlock->readActive == 0 && rwlock->writeWaiting > 0) {
-			condSignal(rwlock->writeCond);
+			(void)__condSignal(&rwlock->writeCond);
 		}
 	}
 	else {
@@ -2070,7 +1865,7 @@ int pthread_rwlock_unlock(pthread_rwlock_t *rwlock)
 		err = EPERM;
 	}
 
-	mutexUnlock(rwlock->lock);
+	(void)__mutexUnlock(&rwlock->lock);
 
 	return err;
 }
@@ -2196,32 +1991,23 @@ int pthread_rwlockattr_setpshared(pthread_rwlockattr_t *attr, int pshared)
 }
 
 
-static int pthread_rwlock_destroy_cb(void *resource)
-{
-	pthread_rwlock_t *rwlock = resource;
-	resourceDestroy(rwlock->writeCond);
-	resourceDestroy(rwlock->readCond);
-	resourceDestroy(rwlock->lock);
-	return EOK;
-}
-
-
 int pthread_rwlock_destroy(pthread_rwlock_t *rwlock)
 {
-	if (rwlock == NULL) {
-		return EINVAL;
-	}
-	return pthread_destroy_acquire_release(&rwlock->initialized, rwlock, pthread_rwlock_destroy_cb);
+	return (rwlock == NULL) ? EINVAL : EOK;
 }
 
 
 int pthread_rwlock_init(pthread_rwlock_t *__restrict__ rwlock, const pthread_rwlockattr_t *__restrict__ attr)
 {
+	(void)attr;
+
 	if (rwlock == NULL) {
 		return EINVAL;
 	}
-	__atomic_store_n(&rwlock->initialized, RESOURCE_UNINITIALIZED, __ATOMIC_RELAXED);
-	return pthread_rwlock_lazy_init(rwlock, attr);
+
+	*rwlock = (pthread_rwlock_t) { 0 };
+
+	return EOK;
 }
 
 
@@ -2327,9 +2113,9 @@ static void pthread_cache_policies(void)
 
 void _pthread_init(void)
 {
-	mutexCreate(&pthread_common.pthread_key_lock);
-	mutexCreate(&pthread_common.pthread_list_lock);
-	mutexCreate(&pthread_common.pthread_atfork_lock);
+	__mutexCreatePlain(&pthread_common.pthread_key_lock);
+	__mutexCreatePlain(&pthread_common.pthread_list_lock);
+	__mutexCreatePlain(&pthread_common.pthread_atfork_lock);
 	pthread_mutex_init(&pthread_common.pthread_once_lock, NULL);
 	pthread_cond_init(&pthread_common.pthread_once_cond, NULL);
 	pthread_common.pthread_list = NULL;

@@ -26,9 +26,10 @@ extern void _stat_init(void);
 
 void _libc_init(void)
 {
+	/* First, as creating a mutex may allocate */
+	_malloc_init();
 	_atexit_init();
 	_errno_init();
-	_malloc_init();
 	_env_init();
 	_file_init();
 	_pthread_init();

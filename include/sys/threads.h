@@ -57,6 +57,16 @@ int gettid(void);
 void _gettid_reset(void);
 
 
+void _handles_forkPrepare(void);
+
+
+void _handles_forkParent(void);
+
+
+/* Unlocks all handle mutexes in the child of fork(), as kernel mutexes used to be */
+void _handles_forkChild(void);
+
+
 int exec(const char *path, char *const argv[], char *const env[]);
 
 
@@ -116,19 +126,10 @@ int getPriority(void);
 int priority(int val) __attribute__((deprecated("use setPriority() or getPriority() instead")));
 
 
-int phMutexCreate(handle_t *h, const struct lockAttr *attr);
-
-
 int mutexCreate(handle_t *h);
 
 
-__INLINE int mutexCreateWithAttr(handle_t *h, const struct lockAttr *attr)
-{
-	return phMutexCreate(h, attr);
-}
-
-
-int phMutexLock(handle_t h, time_t timeout, int clock);
+int mutexCreateWithAttr(handle_t *h, const struct lockAttr *attr);
 
 
 int mutexLock(handle_t h);
@@ -144,13 +145,6 @@ int mutexLock2(handle_t h1, handle_t h2);
 
 
 int mutexTry(handle_t h);
-
-
-int mutexConsistent(handle_t h);
-
-
-/* Sets the prioceiling to val or retrieves the current prioceiling when val == PH_GET_PRIO. Returns the current prioceiling in *res if res != NULL. */
-int mutexPrioCeiling(handle_t h, int prioceiling, int *res);
 
 
 int mutexUnlock(handle_t h);
@@ -177,16 +171,10 @@ int semaphoreUp(semaphore_t *s);
 int semaphoreDone(semaphore_t *s);
 
 
-int phCondCreate(handle_t *h, const struct condAttr *attr);
-
-
 int condCreate(handle_t *h);
 
 
-__INLINE int condCreateWithAttr(handle_t *h, const struct condAttr *attr)
-{
-	return phCondCreate(h, attr);
-}
+int condCreateWithAttr(handle_t *h, const struct condAttr *attr);
 
 
 int condWait(handle_t h, handle_t m, time_t timeout);
@@ -194,10 +182,6 @@ int condWait(handle_t h, handle_t m, time_t timeout);
 
 /* uses clock set via condAttr if clock == -1 */
 int condClockWait(handle_t h, handle_t m, time_t timeout, int clock);
-
-
-/* uses clock set via condAttr if clock == -1 */
-int phCondWait(handle_t h, handle_t m, time_t timeout, int clock);
 
 
 int condSignal(handle_t h);
