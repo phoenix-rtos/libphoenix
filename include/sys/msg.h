@@ -33,7 +33,7 @@ extern int portCreate(uint32_t *port);
 
 extern void portDestroy(uint32_t port);
 
-extern int portRegister(uint32_t port, const char *name, oid_t *oid);
+extern int portRegister(uint32_t port, const char *name, const oid_t *oid);
 
 extern int portUnregister(const char *name);
 
@@ -49,7 +49,7 @@ extern int msgPulse(uint32_t port, msg_t *m);
 
 extern int msgRecv(uint32_t port, msg_t *m, msg_rid_t *rid);
 
-extern int msgRespond(uint32_t port, msg_t *m, msg_rid_t rid);
+extern int msgRespond(uint32_t port, const msg_t *m, msg_rid_t rid);
 
 
 #ifdef __cplusplus
