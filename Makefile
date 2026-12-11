@@ -11,6 +11,8 @@ MAKEFLAGS += --no-print-directory
 
 include ../phoenix-rtos-build/Makefile.common
 
+REPO_LICENSE := BSD-3-Clause
+
 # establish sysroot
 SYSROOT := $(shell $(CC) $(CFLAGS) -print-sysroot)
 MULTILIB_DIR := $(shell $(CC) $(CFLAGS) -print-multi-directory)
@@ -92,6 +94,22 @@ $(LIBM_FEATURE_CONFIG): $(LIBM_FEATURE_CONFIG_IN) FORCE
 FORCE:
 
 all: $(LIB_TARGETS)
+
+# SBOM metadata fragment
+NAME := libphoenix
+SBOM_TYPE := static-lib
+SBOM_ARTIFACTS := $(PREFIX_A)libphoenix.a
+LOCAL_SBOM := sbom.json
+ifeq ($(LIBM_USE_LIBMCS),y)
+  LOCAL_SBOM += libm/sbom-libmcs.json
+else
+  LOCAL_SBOM += libm/sbom-libmcs-headers.json
+endif
+ifeq ($(TARGET_SUFF),aarch64)
+  LOCAL_SBOM += arch/aarch64/sbom.json
+endif
+include $(MAKES_PATH)/generate-sbom.mk
+all: $(SBOM_FRAG)
 
 $(OBJS): $(LIBM_FEATURE_CONFIG)
 
