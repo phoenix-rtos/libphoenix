@@ -40,6 +40,7 @@
 #define F_LINE    (1 << 2)
 #define F_ERROR   (1 << 3)
 #define F_USRBUF  (1 << 4)
+#define F_POPEN   (1 << 5)
 
 typedef struct {
 	FILE file; /* Must be the first member */
@@ -1441,10 +1442,14 @@ FILE *popen(const char *command, const char *mode)
 		return NULL;
 	}
 
+	pf->file.flags = F_POPEN;
+	mutexLock(file_common.lock);
 	pid = vfork();
 	if (pid < 0) {
-		/* errno set by vfork */
+		err = errno;
+		mutexUnlock(file_common.lock);
 		__popenCleanup(pf, fd);
+		errno = err;
 		return NULL;
 	}
 	else if (pid == 0) {
@@ -1458,14 +1463,24 @@ FILE *popen(const char *command, const char *mode)
 		close(fd[1]);
 		close(fd[0]);
 
+		/* POSIX requires streams from earlier popen() calls to be closed. */
+		if (file_common.list != NULL) {
+			FILE *iter = file_common.list;
+			do {
+				if ((iter->flags & F_POPEN) != 0 && iter->fd != ((mode[0] == 'r') ? 1 : 0)) {
+					close(iter->fd);
+				}
+				iter = iter->next;
+			} while (iter != file_common.list);
+		}
+
 		execl("/bin/sh", "sh", "-c", command, NULL);
-		exit(EXIT_FAILURE);
+		_exit(EXIT_FAILURE);
 	}
 
 	pf->pid = pid;
 	pf->file.bufpos = pf->file.bufeof = 0;
 	pf->file.bufsz = BUFSIZ;
-	pf->file.flags = 0;
 
 	if (mode[0] == 'r') {
 		pf->file.fd = fd[0];
@@ -1476,7 +1491,6 @@ FILE *popen(const char *command, const char *mode)
 		close(fd[0]);
 	}
 
-	mutexLock(file_common.lock);
 	LIST_ADD(&file_common.list, &pf->file);
 	mutexUnlock(file_common.lock);
 
