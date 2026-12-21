@@ -14,12 +14,12 @@
 #include "../common/util.h"
 
 
-extern int sys_portRegister(uint32_t port, const char *name, size_t len, oid_t *oid);
+extern int sys_portRegister(uint32_t port, const char *name, size_t len, const oid_t *oid);
 
 extern int sys_portUnregister(const char *name, size_t len);
 
 
-int portRegister(uint32_t port, const char *name, oid_t *oid)
+int portRegister(uint32_t port, const char *name, const oid_t *oid)
 {
 	return sys_portRegister(port, name, __strSizeNull(name), oid);
 }
