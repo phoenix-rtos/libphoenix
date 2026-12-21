@@ -21,6 +21,7 @@
 #include <stdint.h>
 
 #include <phoenix/types.h>
+#include <phoenix/threads.h>
 
 #ifdef __cplusplus
 extern "C" {
@@ -49,23 +50,32 @@ typedef struct pthread_attr_t {
 
 typedef uintptr_t pthread_t;
 
+/* All-zero is an unlocked mutex with the default attributes */
 typedef struct {
-	handle_t mutexh;
-	int initialized;
+	uint32_t futex;
+	uint32_t count;
+	struct lockAttr attr;
 } pthread_mutex_t;
 
 typedef struct {
 	int locked;
 } pthread_spinlock_t;
 
+/* All-zero is a cond without waiters using the default clock */
 typedef struct {
-	handle_t lock;
-	handle_t readCond;
-	handle_t writeCond;
+	uint32_t seq;
+	uint32_t seen;
+	uint32_t waiters;
+	int clock;
+} pthread_cond_t;
+
+typedef struct {
+	pthread_mutex_t lock;
+	pthread_cond_t readCond;
+	pthread_cond_t writeCond;
 	size_t readActive;
 	size_t writeActive;
 	size_t writeWaiting;
-	int initialized;
 } pthread_rwlock_t;
 
 typedef struct {
@@ -74,12 +84,6 @@ typedef struct {
 
 
 typedef struct lockAttr pthread_mutexattr_t;
-
-
-typedef struct {
-	handle_t condh;
-	int initialized;
-} pthread_cond_t;
 
 
 typedef struct pthread_condattr_t {

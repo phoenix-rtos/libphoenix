@@ -23,6 +23,8 @@
 #include <pthread.h>
 #include <sys/debug.h>
 
+#include "../sys/sync.h"
+
 
 static struct {
 	char stack[1024] __attribute__((aligned(8)));
@@ -77,7 +79,7 @@ static void alarm_initThread(void)
 static void alarm_init_once(void)
 {
 	/* FIXME: handle errors from mutexCreate, condCreate and beginthreadex */
-	mutexCreate(&alarm_common.lock);
+	__mutexCreatePlain(&alarm_common.lock);
 	condCreate(&alarm_common.cond);
 	alarm_initThread();
 	/* There is no need to handle the mutex state during fork(), as Phoenix's mutexes are freed in a child process and no races can happen here */

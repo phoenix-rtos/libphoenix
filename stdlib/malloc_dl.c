@@ -30,6 +30,9 @@
 #include <unistd.h>
 #include <malloc.h>
 
+#include "../sys/sync.h"
+
+
 #define CEIL(value, size)  ((((value) + (size) - 1U) / (size)) * (size))
 #define FLOOR(value, size) (((value) / (size)) * (size))
 
@@ -70,8 +73,21 @@ struct {
 	size_t freesz;
 	size_t maxalloc;
 
-	handle_t mutex;
+	pthread_mutex_t lock;
 } malloc_common;
+
+
+/* Not a handle mutex: the handle table allocates with malloc() */
+static void malloc_lock(void)
+{
+	(void)__mutexLock(&malloc_common.lock, 0, PH_CLOCK_MONOTONIC);
+}
+
+
+static void malloc_unlock(void)
+{
+	(void)__mutexUnlock(&malloc_common.lock);
+}
 
 
 static inline size_t malloc_chunkSize(chunk_t *chunk)
@@ -461,10 +477,10 @@ size_t malloc_usable_size(void *ptr)
 	size_t size = 0U;
 
 	if (ptr != NULL) {
-		mutexLock(malloc_common.mutex);
+		malloc_lock();
 		chunk = (chunk_t *)((uintptr_t)ptr - CHUNK_OVERHEAD);
 		size = malloc_chunkSize(chunk) - CHUNK_OVERHEAD;
-		mutexUnlock(malloc_common.mutex);
+		malloc_unlock();
 	}
 
 	return size;
@@ -486,14 +502,14 @@ void *malloc(size_t size)
 
 	size = CEIL(max(size + CHUNK_OVERHEAD, CHUNK_MIN_SIZE), 8U);
 
-	mutexLock(malloc_common.mutex);
+	malloc_lock();
 	if (size <= CHUNK_SMALLBIN_MAX_SIZE) {
 		ptr = _malloc_allocSmall(size);
 	}
 	else {
 		ptr = _malloc_allocLarge(size);
 	}
-	mutexUnlock(malloc_common.mutex);
+	malloc_unlock();
 
 	if (ptr == NULL) {
 		errno = ENOMEM;
@@ -531,7 +547,7 @@ void free(void *ptr)
 		return;
 	}
 
-	mutexLock(malloc_common.mutex);
+	malloc_lock();
 
 	chunk = (chunk_t *)((uintptr_t)ptr - CHUNK_OVERHEAD);
 	heap = chunk->heap;
@@ -560,7 +576,7 @@ void free(void *ptr)
 		munmap(heap, heap->size);
 	}
 
-	mutexUnlock(malloc_common.mutex);
+	malloc_unlock();
 }
 
 
@@ -587,7 +603,7 @@ void *realloc(void *ptr, size_t size)
 
 	size = CEIL(max(size + CHUNK_OVERHEAD, CHUNK_MIN_SIZE), 8U);
 
-	mutexLock(malloc_common.mutex);
+	malloc_lock();
 
 	chunk = (chunk_t *)((uintptr_t)ptr - CHUNK_OVERHEAD);
 	heap = chunk->heap;
@@ -621,7 +637,7 @@ void *realloc(void *ptr, size_t size)
 			}
 		}
 		else {
-			mutexUnlock(malloc_common.mutex);
+			malloc_unlock();
 
 			p = malloc(size);
 			if (p != NULL) {
@@ -633,7 +649,7 @@ void *realloc(void *ptr, size_t size)
 		}
 	}
 
-	mutexUnlock(malloc_common.mutex);
+	malloc_unlock();
 
 	return ptr;
 }
@@ -654,7 +670,26 @@ void _malloc_init(void)
 		lib_rbInit(&malloc_common.lbins[i], malloc_cmp, NULL);
 	}
 
-	mutexCreate(&malloc_common.mutex);
+	(void)__mutexInit(&malloc_common.lock, NULL);
+}
+
+
+void _malloc_forkPrepare(void)
+{
+	malloc_lock();
+}
+
+
+void _malloc_forkParent(void)
+{
+	malloc_unlock();
+}
+
+
+/* The forking thread has a new TID in the child, so the lock isn't unlocked but reset */
+void _malloc_forkChild(void)
+{
+	(void)__mutexInit(&malloc_common.lock, NULL);
 }
 
 
@@ -717,11 +752,11 @@ void mallocInfo(mallocInfo_t *info)
 	}
 
 	memset(info, 0, sizeof(*info));
-	mutexLock(malloc_common.mutex);
+	malloc_lock();
 	info->mapsz = malloc_common.mapsz;
 	info->freesz = malloc_common.freesz;
 	info->maxalloc = malloc_common.maxalloc;
-	mutexUnlock(malloc_common.mutex);
+	malloc_unlock();
 }
 
 
@@ -729,7 +764,7 @@ void malloc_test(void)
 {
 	int i;
 	chunk_t *chunk;
-	mutexLock(malloc_common.mutex);
+	malloc_lock();
 
 	for (i = 0; i < 32; ++i) {
 		if (malloc_common.sbinmap & (1U << i)) {
@@ -759,5 +794,5 @@ void malloc_test(void)
 		}
 	}
 
-	mutexUnlock(malloc_common.mutex);
+	malloc_unlock();
 }

@@ -346,20 +346,30 @@ unsigned sleep(unsigned seconds)
 
 extern pid_t sys_fork(void);
 extern void release(void);
+extern void _malloc_forkPrepare(void);
+extern void _malloc_forkParent(void);
+extern void _malloc_forkChild(void);
 
 
 pid_t fork(void)
 {
 	pid_t pid;
 	_pthread_atfork_prepare();
+	_handles_forkPrepare();
+	_malloc_forkPrepare();
 	if (!(pid = sys_fork())) {
+		_gettid_reset();
+		_malloc_forkChild();
+		_handles_forkChild();
 		release();
 		_pthread_atfork_child();
 	}
-	else if (pid < 0) {
-		return SET_ERRNO(pid);
-	}
 	else {
+		_malloc_forkParent();
+		_handles_forkParent();
+		if (pid < 0) {
+			return SET_ERRNO(pid);
+		}
 		_pthread_atfork_parent();
 	}
 	return pid;
