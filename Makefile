@@ -101,7 +101,6 @@ LIBPHOENIX_DEP_FILES += $(CRT0_OBJS:.o=.c.d) $(CRT0_OBJS:.o=.S.d)
 -include $(LIBPHOENIX_DEP_FILES)
 
 $(PREFIX_A)libphoenix.a: $(OBJS)
-	$(ARCH)
 
 # relocatable object: a file with the .o extension must not be an archive
 $(PREFIX_A)crt0.o: $(CRT0_OBJS)

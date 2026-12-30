@@ -25,10 +25,8 @@ OBJS := $(patsubst %,$(PREFIX_O)%,$(OBJS))
 all: $(PREFIX_A)$(LIBNAME) $(HEADERS)
 
 $(PREFIX_A)$(LIBNAME): $(OBJS)
-	$(ARCH)
 
-$(PREFIX_H)%.h: include/%.h
-	$(HEADER)
+$(HEADERS): $(PREFIX_H)%.h: include/%.h
 
 .PHONY: clean
 clean:
