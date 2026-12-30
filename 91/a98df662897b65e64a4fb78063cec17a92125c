@@ -1,0 +1,19 @@
+Makefile.host
+  s_f5ea4d07b95760::t_98fe2761e38eb7 29
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "91a98df662897b65e64a4fb78063cec17a92125c",
+  "prompts": {},
+  "sessions": {
+    "s_f5ea4d07b95760": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "f843884f-8bdc-44be-ac42-133d21a5a7f9",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Marek Białowąs <marek.bialowas@phoenix-rtos.com>"
+    }
+  }
+}
